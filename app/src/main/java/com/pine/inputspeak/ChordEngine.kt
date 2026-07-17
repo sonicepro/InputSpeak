@@ -1,0 +1,382 @@
+package com.pine.inputspeak
+
+/**
+ * 五键和弦拼音输入法 — 核心引擎。
+ *
+ * 五键标记为 A B C D E，每次可同时按下任意组合（和弦）。
+ * 采用四段式输入：声母 → 介音 → 韵基 → 声调。
+ *
+ * 和弦总数: C(5,1)+C(5,2)+C(5,3)+C(5,4)+C(5,5) = 31 种。
+ *
+ * 用法：
+ *   val engine = ChordEngine()
+ *   val result = engine.processChord(setOf("A", "B"))  // 返回 ChordResult
+ *   engine.reset()  // 重置状态机
+ */
+class ChordEngine {
+
+    /** 输入阶段 */
+    enum class Phase {
+        /** 声母 — 等待声母和弦 */
+        INITIAL,
+        /** 介音 — 等待介音单键 */
+        MEDIAL,
+        /** 韵基 — 等待韵基和弦 */
+        RHYME_BASE,
+        /** 声调 — 等待声调单键 */
+        TONE
+    }
+
+    /**
+     * 每次和弦处理后的结果。
+     * @param phase 当前所在阶段（处理后的新阶段）
+     * @param decoded 本次和弦解码出的拼音片段
+     * @param syllable 当前已累积的拼音音节
+     * @param complete 音节是否已完整（声调输入完毕）
+     * @param hanzi 若音节完整，对应的汉字；否则为 null
+     * @param phaseLabel 当前阶段的中文标签
+     */
+    data class ChordResult(
+        val phase: Phase,
+        val decoded: String,
+        val syllable: String,
+        val complete: Boolean,
+        val hanzi: String?,
+        val phaseLabel: String
+    )
+
+    // ── 内部状态 ──
+    var phase: Phase = Phase.INITIAL
+        private set
+
+    private var initialConsonant = ""   // 声母
+    private var medialKey = ""          // 介音键 (A/B/C/D)
+    private var medialValue = ""        // 介音值 (""/"i"/"u"/"ü")
+    private var rhymeBaseChord = ""     // 韵基和弦
+    private var rhymeBaseValue = ""     // 韵基值
+    private var tone = 0               // 声调 (1-5, 0=未设置)
+
+    // ═══════════════════════════════════════════════
+    // 声母映射：和弦 → 声母
+    // ═══════════════════════════════════════════════
+    private val initialMap: Map<String, String> = mapOf(
+        // 唇音
+        "A" to "b", "B" to "p", "AB" to "m", "C" to "f",
+        // 舌尖中
+        "D" to "d", "E" to "t", "AD" to "n", "AE" to "l",
+        // 舌根音
+        "BD" to "g", "BE" to "k", "DE" to "h",
+        // 舌面音（三键）
+        "ABC" to "j", "ABD" to "q", "ABE" to "x",
+        // 翘舌音
+        "CD" to "zh", "CE" to "ch", "CDE" to "sh", "BCD" to "r",
+        // 平舌音
+        "AC" to "z", "BC" to "c", "ACE" to "s",
+        // 零声母 — A+D+E 三键
+        "ADE" to ""
+    )
+
+    // ═══════════════════════════════════════════════
+    // 介音映射：单键 → 介音值
+    // ═══════════════════════════════════════════════
+    private val medialMap: Map<String, String> = mapOf(
+        "A" to "",    // 开口呼（无介音）
+        "B" to "i",   // 齐齿呼
+        "C" to "u",   // 合口呼
+        "D" to "ü"    // 撮口呼
+    )
+
+    // ═══════════════════════════════════════════════
+    // 韵基映射：和弦 → 韵基基础值
+    // 注意：部分韵基需结合介音上下文才能确定最终韵母
+    // ═══════════════════════════════════════════════
+    private val rhymeBaseMap: Map<String, String> = mapOf(
+        // 单韵母
+        "A" to "a", "B" to "o", "C" to "e", "D" to "i", "E" to "u",
+        // 复韵母
+        "BD" to "ai", "BE" to "ei", "DE" to "ao",
+        "CDE" to "ou",                                // CDE 在 i 介音下 → "iu"
+        "BCE" to "ing",                               // BCE 在 i 介音下 → ing
+        // 鼻韵母
+        "AB" to "an", "AC" to "en",
+        "BC" to "in",   // 自包含（已含 i 介音）
+        "AD" to "un",   // 自包含（已含 u 介音）
+        "AE" to "ün",   // 自包含（已含 ü 介音）
+        "CD" to "ang", "CE" to "eng",
+        "BCD" to "ong",
+        // 特殊
+        "ABCD" to "er", "ABCE" to "i"
+    )
+
+    // ═══════════════════════════════════════════════
+    // 声调映射：单键 → 声调数字
+    // ═══════════════════════════════════════════════
+    private val toneMap: Map<String, Int> = mapOf(
+        "A" to 1,  // 阴平（一声）
+        "B" to 2,  // 阳平（二声）
+        "C" to 3,  // 上声（三声）
+        "D" to 4,  // 去声（四声）
+        "E" to 5   // 轻声
+    )
+
+    // ═══════════════════════════════════════════════
+    // 公开 API
+    // ═══════════════════════════════════════════════
+
+    /**
+     * 处理一个和弦输入。
+     * @param chord 按下的键集合，如 setOf("A", "B")
+     * @return 处理结果
+     */
+    fun processChord(chord: Set<String>): ChordResult {
+        val chordKey = chord.toList().sorted().joinToString("")
+        if (chordKey.isEmpty()) {
+            return ChordResult(phase, "", currentSyllable(), false, null, phaseLabel())
+        }
+
+        return when (phase) {
+            Phase.INITIAL -> processInitial(chordKey)
+            Phase.MEDIAL -> processMedial(chordKey)
+            Phase.RHYME_BASE -> processRhymeBase(chordKey)
+            Phase.TONE -> processTone(chordKey)
+        }
+    }
+
+    /** 重置状态机，开始新音节 */
+    fun reset() {
+        phase = Phase.INITIAL
+        initialConsonant = ""
+        medialKey = ""
+        medialValue = ""
+        rhymeBaseChord = ""
+        rhymeBaseValue = ""
+        tone = 0
+    }
+
+    /** 当前已累积的拼音字符串 */
+    fun currentSyllable(): String {
+        if (initialConsonant.isEmpty() && rhymeBaseValue.isEmpty()) return ""
+        val vowel = resolveVowel()
+        var syl = initialConsonant + vowel
+        // 零声母归一化，保持与 processTone 一致
+        if (initialConsonant.isEmpty()) {
+            syl = normalizeZeroInitial(syl)
+        }
+        return syl
+    }
+
+    // ═══════════════════════════════════════════════
+    // 阶段处理
+    // ═══════════════════════════════════════════════
+
+    private fun processInitial(key: String): ChordResult {
+        val shengmu = initialMap[key]
+        if (shengmu == null) {
+            // 无效和弦 — 忽略，保持在 INITIAL 阶段
+            return ChordResult(Phase.INITIAL, "?", "", false, null, phaseLabel())
+        }
+        initialConsonant = shengmu
+        phase = Phase.MEDIAL
+        return ChordResult(Phase.MEDIAL, shengmu.ifEmpty { "∅(零)" }, shengmu, false, null, phaseLabel())
+    }
+
+    private fun processMedial(key: String): ChordResult {
+        val medial = medialMap[key]
+        if (medial == null) {
+            return ChordResult(Phase.MEDIAL, "?", currentSyllable(), false, null, phaseLabel())
+        }
+        medialKey = key
+        medialValue = medial
+        phase = Phase.RHYME_BASE
+        return ChordResult(
+            Phase.RHYME_BASE,
+            medial.ifEmpty { "无介音" },
+            currentSyllable(),
+            false, null,
+            phaseLabel()
+        )
+    }
+
+    private fun processRhymeBase(key: String): ChordResult {
+        val base = rhymeBaseMap[key]
+        if (base == null) {
+            return ChordResult(Phase.RHYME_BASE, "?", currentSyllable(), false, null, phaseLabel())
+        }
+        rhymeBaseChord = key
+        rhymeBaseValue = base
+        phase = Phase.TONE
+        val vowel = resolveVowel()
+        return ChordResult(
+            Phase.TONE,
+            vowel,
+            initialConsonant + vowel,
+            false, null,
+            phaseLabel()
+        )
+    }
+
+    private fun processTone(key: String): ChordResult {
+        val t = toneMap[key]
+        if (t == null) {
+            return ChordResult(Phase.TONE, "?", currentSyllable(), false, null, phaseLabel())
+        }
+        tone = t
+        val vowel = resolveVowel()
+        var fullSyllable = initialConsonant + vowel
+        // 零声母拼音归一化: i→yi, u→wu, ü→yu 等
+        if (initialConsonant.isEmpty()) {
+            fullSyllable = normalizeZeroInitial(fullSyllable)
+        }
+        // 拼音末尾追加声调数字，如 zhong1, ni3 — 不自动转汉字
+        val syllableWithTone = fullSyllable + t.toString()
+
+        // 自动重置，准备下一个音节
+        phase = Phase.INITIAL
+        initialConsonant = ""
+        medialKey = ""
+        medialValue = ""
+        rhymeBaseChord = ""
+        rhymeBaseValue = ""
+        tone = 0
+
+        return ChordResult(
+            Phase.INITIAL,
+            t.toString(),
+            syllableWithTone,
+            true,
+            null,  // 不自动转汉字 — 由 UI 层决定何时转换
+            "完成 ✓"
+        )
+    }
+
+    // ═══════════════════════════════════════════════
+    // 韵母解析（介音 + 韵基 → 最终韵母）
+    // ═══════════════════════════════════════════════
+
+    /**
+     * 根据当前介音和韵基和弦，解析最终韵母。
+     * 处理上下文相关的歧义（如 DE 在开口呼 → "ao"，在齐齿呼 → "ing"）。
+     */
+    private fun resolveVowel(): String {
+        if (rhymeBaseChord.isEmpty()) return ""
+
+        return when (medialValue) {
+            // 开口呼（无介音）— 韵基即韵母
+            "" -> resolveOpenMouth(rhymeBaseChord)
+
+            // 齐齿呼（i 介音）
+            "i" -> resolveIMedial(rhymeBaseChord)
+
+            // 合口呼（u 介音）
+            "u" -> resolveUMedial(rhymeBaseChord)
+
+            // 撮口呼（ü 介音）
+            "ü" -> resolveUmlautMedial(rhymeBaseChord)
+
+            else -> rhymeBaseValue
+        }
+    }
+
+    /** 开口呼：韵基即韵母（含 in/un/ün 等自包含韵基） */
+    private fun resolveOpenMouth(key: String): String = when (key) {
+        // 单韵母
+        "A" -> "a"; "B" -> "o"; "C" -> "e"; "D" -> "i"; "E" -> "u"
+        // 复韵母
+        "BD" -> "ai"; "BE" -> "ei"; "DE" -> "ao"; "CDE" -> "ou"
+        // 鼻韵母（含自包含）
+        "AB" -> "an"; "AC" -> "en"
+        "BC" -> "in"    // in = i+n，自包含
+        "AD" -> "un"    // un = u+n，自包含
+        "AE" -> "ün"    // ün = ü+n，自包含
+        "CD" -> "ang"; "CE" -> "eng"
+        "BCD" -> "ong"
+        // 特殊
+        "ABCD" -> "er"; "ABCE" -> "i"
+        else -> rhymeBaseValue
+    }
+
+    /** 齐齿呼（i 介音）：介音 i + 韵基 */
+    private fun resolveIMedial(key: String): String = when (key) {
+        "A" -> "ia"
+        "C" -> "ie"
+        "DE" -> "iao"      // i + ao → iao
+        "CDE" -> "iu"       // i + ou → iu
+        "BCE" -> "ing"      // i + ng → ing
+        "AB" -> "ian"
+        "CD" -> "iang"
+        "BCD" -> "iong"
+        // 自包含韵基（in）不应在 i 介音后出现，但做兼容处理
+        "BC" -> "in"
+        else -> "i" + rhymeBaseValue
+    }
+
+    /** 合口呼（u 介音）：介音 u + 韵基 */
+    private fun resolveUMedial(key: String): String = when (key) {
+        "A" -> "ua"
+        "B" -> "uo"
+        "BD" -> "uai"
+        "BE" -> "ui"       // u + ei → ui
+        "AB" -> "uan"
+        "AC" -> "un"       // u + en → un
+        "CD" -> "uang"
+        // 自包含
+        "AD" -> "un"
+        else -> "u" + rhymeBaseValue
+    }
+
+    /** 撮口呼（ü 介音）：介音 ü + 韵基 */
+    private fun resolveUmlautMedial(key: String): String = when (key) {
+        "C" -> "üe"
+        "AB" -> "üan"
+        // 自包含
+        "AE" -> "ün"
+        else -> "ü" + rhymeBaseValue
+    }
+
+    // ═══════════════════════════════════════════════
+    // 辅助方法
+    // ═══════════════════════════════════════════════
+
+    /** 零声母拼音归一化：i→yi, u→wu, ü→yu 等标准拼写规则 */
+    private fun normalizeZeroInitial(raw: String): String {
+        return when {
+            // i 行
+            raw == "i" -> "yi"
+            raw.startsWith("ia") -> "y" + raw.drop(1)  // ia→ya, ian→yan, iang→yang, iao→yao
+            raw == "ie" -> "ye"
+            raw == "iu" -> "you"
+            raw == "in" -> "yin"
+            raw == "ing" -> "ying"
+            raw == "iong" -> "yong"
+            // u 行
+            raw == "u" -> "wu"
+            raw.startsWith("ua") -> "w" + raw.drop(1)  // ua→wa, uai→wai, uan→wan, uang→wang
+            raw == "uo" -> "wo"
+            raw == "ui" -> "wei"
+            raw == "un" -> "wen"
+            raw == "ueng" -> "weng"
+            // ü 行
+            raw == "ü" -> "yu"
+            raw == "üe" -> "yue"
+            raw == "üan" -> "yuan"
+            raw == "ün" -> "yun"
+            else -> raw
+        }
+    }
+
+    private fun phaseLabel(): String = when (phase) {
+        Phase.INITIAL -> "声母"
+        Phase.MEDIAL -> "介音"
+        Phase.RHYME_BASE -> "韵基"
+        Phase.TONE -> "声调"
+    }
+
+    private fun toneLabel(t: Int): String = when (t) {
+        1 -> "ˉ(阴平)"
+        2 -> "ˊ(阳平)"
+        3 -> "ˇ(上声)"
+        4 -> "ˋ(去声)"
+        5 -> "·(轻声)"
+        else -> "?"
+    }
+}
