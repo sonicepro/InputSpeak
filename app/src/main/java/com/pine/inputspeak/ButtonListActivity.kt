@@ -1,11 +1,21 @@
 package com.pine.inputspeak
 
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
+import android.os.PowerManager
+import android.provider.Settings
+import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -13,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -20,21 +31,24 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.key.*
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.pine.inputspeak.ui.theme.InputSpeakTheme
-import java.util.Locale
 
 class ButtonListActivity : ComponentActivity() {
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ChordSession.init(this)
+        // 应用打开时同步一次前台服务/通知状态（补上前台服务因后台启动限制失败时的降级缺口）
+        ListeningNotifier.update(this)
         enableEdgeToEdge()
         setContent {
             InputSpeakTheme {
@@ -42,173 +56,81 @@ class ButtonListActivity : ComponentActivity() {
             }
         }
     }
+
+    // ── 物理键盘 A–E ──
+    // 无障碍服务开启且「全局监听」打开时，按键已被服务在系统层消费，不会到达这里；
+    // 其余情况（服务未开启 / 监听暂停）由 Activity 兜底处理应用内输入。
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val key = mapChordKey(event.keyCode) ?: return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount > 0) return true
+        ChordSession.onKey(key, event.action == KeyEvent.ACTION_DOWN)
+        return true
+    }
+}
+
+/** 是否已加入电池优化白名单（= 允许后台运行）。API 23 以下默认视为允许。 */
+fun isIgnoringBatteryOptimizations(context: Context): Boolean {
+    val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
+    return if (Build.VERSION.SDK_INT >= 23) pm.isIgnoringBatteryOptimizations(context.packageName) else true
+}
+
+/** 打开系统「忽略电池优化」请求弹窗；个别设备不支持时退到应用详情页。 */
+fun requestIgnoreBatteryOptimizations(context: Context) {
+    if (Build.VERSION.SDK_INT < 23) return
+    try {
+        val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+        intent.data = Uri.parse("package:" + context.packageName)
+        context.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        try {
+            val fallback = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS)
+            fallback.data = Uri.parse("package:" + context.packageName)
+            context.startActivity(fallback)
+        } catch (_: ActivityNotFoundException) {
+            // 无可用设置界面，忽略
+        }
+    }
 }
 
 @Composable
 fun ChordInputScreen() {
     val context = LocalContext.current
+    val state by ChordSession.state.collectAsState()
 
-    // ── 和弦检测状态 ──
-    val pressedKeys = remember { mutableStateListOf<String>() }
-    var pendingChord by remember { mutableStateOf<Set<String>>(emptySet()) }
-
-    // ── 引擎状态 ──
-    val engine = remember { ChordEngine() }
-    var outputText by remember { mutableStateOf("") }
-    var currentSyllable by remember { mutableStateOf("") }
-    var decodedInfo by remember { mutableStateOf("") }
-    var phaseLabel by remember { mutableStateOf("声母") }
-    var lastComplete by remember { mutableStateOf(false) }
-
-    // ── TTS 状态 ──
-    var tts by remember { mutableStateOf<TextToSpeech?>(null) }
-    var ttsInitialized by remember { mutableStateOf(false) }
-    var ttsStatus by remember { mutableStateOf("TTS: 初始化中…") }
-    var isSpeaking by remember { mutableStateOf(false) }
-
-    // ── 模式切换: true = 每输入完一个音节立即朗读, false = 点"完成"批量朗读 ──
-    var instantMode by remember { mutableStateOf(true) }
-
-    // ── 拼音→汉字 转换 ──
-    fun convertPinyinInText(text: String): String {
-        val regex = Regex("[a-zA-ZüÜ]+[1-5]")
-        return regex.replace(text) { match ->
-            PinyinToHanzi.instance.convert(match.value.lowercase()) ?: match.value
-        }
-    }
-
-    // ── TTS 朗读 ──
-    fun speakHanzi(text: String) {
-        if (ttsInitialized && text.isNotBlank()) {
-            ttsStatus = "朗读中…"
-            tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, "chord_${System.currentTimeMillis()}")
-        }
-    }
-
-    // ── 和弦处理 ──
-    fun onKeyDown(key: String) {
-        if (!pressedKeys.contains(key)) {
-            pressedKeys.add(key)
-            pendingChord = pendingChord + key
-        }
-    }
-
-    fun onKeyUp(key: String) {
-        pressedKeys.remove(key)
-        if (pressedKeys.isEmpty() && pendingChord.isNotEmpty()) {
-            // 和弦完成 — 送入引擎
-            val result = engine.processChord(pendingChord)
-            decodedInfo = result.decoded
-            phaseLabel = result.phaseLabel
-            currentSyllable = result.syllable
-            lastComplete = result.complete
-            if (result.complete) {
-                // 追加拼音+声调数字，如 zhong1
-                outputText += result.syllable
-                currentSyllable = ""
-                decodedInfo = ""
-                // 即时模式: 单个音节立即转汉字并朗读
-                if (instantMode) {
-                    val hanzi = PinyinToHanzi.instance.convert(result.syllable)
-                    if (hanzi != null) {
-                        speakHanzi(hanzi)
-                    }
-                }
-            }
-            pendingChord = emptySet()
-        }
-    }
-
-    fun onBackspace() {
-        if (currentSyllable.isNotEmpty()) {
-            // 正在输入音节 — 取消当前音节
-            engine.reset()
-            currentSyllable = ""
-            decodedInfo = ""
-            phaseLabel = "声母"
-            lastComplete = false
-        } else if (outputText.isNotEmpty()) {
-            // 删除最后一个汉字
-            outputText = outputText.dropLast(1)
-        }
-    }
-
-    fun onClear() {
-        engine.reset()
-        outputText = ""
-        currentSyllable = ""
-        decodedInfo = ""
-        phaseLabel = "声母"
-        lastComplete = false
-    }
-
-    fun onSpace() {
-        // 空格 — 丢弃未完成的音节（如有），插入分词空格
-        if (currentSyllable.isNotEmpty()) {
-            engine.reset()
-            currentSyllable = ""
-            decodedInfo = ""
-            phaseLabel = "声母"
-        }
-        outputText += " "
-    }
-
-    fun onFinish() {
-        // 批量模式: 将所有拼音转汉字后朗读
-        if (outputText.isBlank()) return
-        val hanziText = convertPinyinInText(outputText)
-        speakHanzi(hanziText)
-    }
-
-    // ── TTS 生命周期 ──
-    DisposableEffect(Unit) {
-        var ttsEngine: TextToSpeech? = null
-        ttsEngine = TextToSpeech(context) { status ->
-            val ttsRef = ttsEngine ?: return@TextToSpeech
-            if (status == TextToSpeech.SUCCESS) {
-                ttsInitialized = true
-                val result = ttsRef.setLanguage(Locale.CHINESE)
-                if (result == TextToSpeech.LANG_MISSING_DATA ||
-                    result == TextToSpeech.LANG_NOT_SUPPORTED
-                ) {
-                    ttsRef.setLanguage(Locale.US)
-                    ttsStatus = "TTS: 已就绪 (EN)"
-                } else {
-                    ttsStatus = "TTS: 已就绪"
-                }
-                ttsRef.setSpeechRate(1.0f)
-                ttsRef.setPitch(1.0f)
-                ttsRef.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) { isSpeaking = true }
-                    override fun onDone(utteranceId: String?) {
-                        isSpeaking = false
-                        ttsStatus = "TTS: 已就绪"
-                    }
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        isSpeaking = false
-                        ttsStatus = "TTS: 出错 (code: $errorCode)"
-                    }
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        isSpeaking = false
-                        ttsStatus = "TTS: 出错"
-                    }
-                    override fun onStop(utteranceId: String?, interrupted: Boolean) {
-                        isSpeaking = false
-                        ttsStatus = if (interrupted) "TTS: 已中断" else "TTS: 已就绪"
-                    }
-                })
-            } else {
-                ttsStatus = "TTS: 初始化失败 ($status)"
+    // ── 无障碍服务启用状态 + 电池优化白名单（从系统设置返回后刷新） ──
+    var accessibilityEnabled by remember { mutableStateOf(isAccessibilityServiceEnabled(context)) }
+    var ignoringBattery by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                accessibilityEnabled = isAccessibilityServiceEnabled(context)
+                ignoringBattery = isIgnoringBatteryOptimizations(context)
             }
         }
-        tts = ttsEngine
-        onDispose { ttsEngine.shutdown() }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // ── 键盘焦点 ──
-    val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(Unit) { focusRequester.requestFocus() }
+    // ── Android 13+ 通知权限（全局监听常驻通知需要） ──
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) ChordSession.setGlobalListening(true)
+    }
+
+    fun enableGlobalListening() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            ChordSession.setGlobalListening(true)
+        }
+    }
+
+    val supportsGlobalListening = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
 
     // ── UI ──
     Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
@@ -216,28 +138,7 @@ fun ChordInputScreen() {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp, vertical = 12.dp)
-                .focusRequester(focusRequester)
-                .onPreviewKeyEvent { event ->
-                    val keyName = when (event.key) {
-                        Key.A -> "A"
-                        Key.B -> "B"
-                        Key.C -> "C"
-                        Key.D -> "D"
-                        Key.E -> "E"
-                        else -> null
-                    }
-                    if (keyName != null) {
-                        when (event.type) {
-                            KeyEventType.KeyDown -> onKeyDown(keyName)
-                            KeyEventType.KeyUp -> onKeyUp(keyName)
-                            else -> {}
-                        }
-                        true
-                    } else {
-                        false
-                    }
-                },
+                .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // ── 标题 ──
@@ -247,6 +148,132 @@ fun ChordInputScreen() {
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
+
+            // ── 全局按键发声控制区 ──
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(
+                    containerColor = if (state.globalListening)
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                    else
+                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                )
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "♿ 全局按键发声",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = when {
+                                !supportsGlobalListening -> "系统不支持"
+                                !accessibilityEnabled -> "服务未开启"
+                                !state.serviceConnected -> "服务未连接"
+                                state.globalListening -> "监听中"
+                                else -> "监听已暂停"
+                            },
+                            fontSize = 12.sp,
+                            color = if (state.globalListening)
+                                MaterialTheme.colorScheme.primary
+                            else
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    if (!supportsGlobalListening) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "全局按键需要 Android 8.0 及以上系统，当前版本仅支持应用内输入。",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    } else if (!accessibilityEnabled) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "开启无障碍服务后，在任意应用（微信、短信、浏览器…）按 A–E 五键即可发声。",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Button(
+                            onClick = {
+                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(40.dp)
+                        ) {
+                            Text("去系统设置开启无障碍服务", fontSize = 14.sp)
+                        }
+                    } else {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "全局监听",
+                                fontSize = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Switch(
+                                checked = state.globalListening,
+                                onCheckedChange = { on ->
+                                    if (on) enableGlobalListening() else ChordSession.setGlobalListening(false)
+                                },
+                                modifier = Modifier.height(28.dp)
+                            )
+                        }
+                        if (state.globalListening) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "任意界面按 A–E 五键发声 · 五键全按清空 · 通知栏一键暂停 · 后台常驻保护中",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        if (!state.serviceConnected) {
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = "服务未连接：应用可能被系统「强行停止」，重新打开本应用即可恢复。",
+                                fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                        if (!ignoringBattery) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "⚠ 未允许后台运行，可能被系统清理",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                TextButton(onClick = { requestIgnoreBatteryOptimizations(context) }) {
+                                    Text("允许后台运行", fontSize = 12.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
 
             // ── 输出文本区 ──
             Surface(
@@ -262,7 +289,7 @@ fun ChordInputScreen() {
                         .verticalScroll(rememberScrollState())
                         .padding(12.dp)
                 ) {
-                    if (outputText.isEmpty() && currentSyllable.isEmpty()) {
+                    if (state.outputText.isEmpty() && state.currentSyllable.isEmpty()) {
                         Text(
                             text = "请按下按键组合开始输入...",
                             color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f),
@@ -270,23 +297,23 @@ fun ChordInputScreen() {
                         )
                     } else {
                         // 已输出的拼音+声调
-                        if (outputText.isNotEmpty()) {
+                        if (state.outputText.isNotEmpty()) {
                             Text(
-                                text = outputText,
+                                text = state.outputText,
                                 fontSize = 22.sp,
                                 fontFamily = FontFamily.Default,
                                 lineHeight = 30.sp
                             )
                         }
                         // 当前正在输入的拼音（高亮显示）
-                        if (currentSyllable.isNotEmpty()) {
+                        if (state.currentSyllable.isNotEmpty()) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Surface(
                                 color = MaterialTheme.colorScheme.primaryContainer,
                                 shape = RoundedCornerShape(6.dp)
                             ) {
                                 Text(
-                                    text = currentSyllable,
+                                    text = state.currentSyllable,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.Medium,
@@ -295,10 +322,10 @@ fun ChordInputScreen() {
                             }
                         }
                         // 已完成音节的结果
-                        if (lastComplete && currentSyllable.isEmpty()) {
+                        if (state.lastComplete && state.currentSyllable.isEmpty()) {
                             Spacer(modifier = Modifier.height(4.dp))
                             Text(
-                                text = decodedInfo,
+                                text = state.decodedInfo,
                                 fontSize = 14.sp,
                                 color = MaterialTheme.colorScheme.tertiary
                             )
@@ -319,17 +346,17 @@ fun ChordInputScreen() {
             ) {
                 // TTS 状态
                 Surface(
-                    color = if (ttsInitialized)
+                    color = if (state.ttsInitialized)
                         MaterialTheme.colorScheme.primaryContainer
                     else
                         MaterialTheme.colorScheme.errorContainer,
                     shape = RoundedCornerShape(6.dp)
                 ) {
                     Text(
-                        text = ttsStatus,
+                        text = state.ttsStatus,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         fontSize = 12.sp,
-                        color = if (ttsInitialized)
+                        color = if (state.ttsInitialized)
                             MaterialTheme.colorScheme.onPrimaryContainer
                         else
                             MaterialTheme.colorScheme.onErrorContainer
@@ -338,13 +365,13 @@ fun ChordInputScreen() {
                 // 模式切换开关
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = if (instantMode) "逐字" else "批量",
+                        text = if (state.instantMode) "逐字" else "批量",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Switch(
-                        checked = instantMode,
-                        onCheckedChange = { instantMode = it },
+                        checked = state.instantMode,
+                        onCheckedChange = { ChordSession.setInstantMode(it) },
                         modifier = Modifier.height(28.dp)
                     )
                 }
@@ -362,7 +389,7 @@ fun ChordInputScreen() {
             ) {
                 // 当前阶段
                 Surface(
-                    color = when (engine.phase) {
+                    color = when (state.phase) {
                         ChordEngine.Phase.INITIAL -> MaterialTheme.colorScheme.primaryContainer
                         ChordEngine.Phase.MEDIAL -> MaterialTheme.colorScheme.secondaryContainer
                         ChordEngine.Phase.RHYME_BASE -> MaterialTheme.colorScheme.tertiaryContainer
@@ -371,7 +398,7 @@ fun ChordInputScreen() {
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = "阶段: $phaseLabel",
+                        text = "阶段: ${state.phaseLabel}",
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium
@@ -379,8 +406,8 @@ fun ChordInputScreen() {
                 }
 
                 // 和弦按下提示 / 解码信息（固定区域，始终占位）
-                if (pressedKeys.isNotEmpty()) {
-                    val chordLabel = pressedKeys.toList().sorted().joinToString("+")
+                if (state.pressedKeys.isNotEmpty()) {
+                    val chordLabel = state.pressedKeys.toList().sorted().joinToString("+")
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         shape = RoundedCornerShape(8.dp)
@@ -393,9 +420,9 @@ fun ChordInputScreen() {
                             color = MaterialTheme.colorScheme.onSecondaryContainer
                         )
                     }
-                } else if (decodedInfo.isNotEmpty()) {
+                } else if (state.decodedInfo.isNotEmpty()) {
                     Text(
-                        text = "→ $decodedInfo",
+                        text = "→ ${state.decodedInfo}",
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.primary
@@ -424,9 +451,9 @@ fun ChordInputScreen() {
                     keys.forEach { key ->
                         ChordKey(
                             label = key,
-                            isPressed = pressedKeys.contains(key),
-                            onKeyDown = { onKeyDown(key) },
-                            onKeyUp = { onKeyUp(key) },
+                            isPressed = state.pressedKeys.contains(key),
+                            onKeyDown = { ChordSession.onKey(key, true) },
+                            onKeyUp = { ChordSession.onKey(key, false) },
                             modifier = Modifier.fillMaxWidth()
                         )
                     }
@@ -441,45 +468,45 @@ fun ChordInputScreen() {
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(
-                    onClick = { onBackspace() },
+                    onClick = { ChordSession.backspace() },
                     modifier = Modifier.weight(1f),
-                    enabled = outputText.isNotEmpty() || currentSyllable.isNotEmpty()
+                    enabled = state.outputText.isNotEmpty() || state.currentSyllable.isNotEmpty()
                 ) {
                     Text("⌫ 退格")
                 }
                 OutlinedButton(
-                    onClick = { onSpace() },
+                    onClick = { ChordSession.space() },
                     modifier = Modifier.weight(1f)
                 ) {
                     Text("␣ 空格")
                 }
                 OutlinedButton(
-                    onClick = { onClear() },
+                    onClick = { ChordSession.clearAll() },
                     modifier = Modifier.weight(1f),
                     colors = ButtonDefaults.outlinedButtonColors(
                         contentColor = MaterialTheme.colorScheme.error
                     ),
-                    enabled = outputText.isNotEmpty() || currentSyllable.isNotEmpty()
+                    enabled = state.outputText.isNotEmpty() || state.currentSyllable.isNotEmpty()
                 ) {
                     Text("✕ 清空")
                 }
             }
 
             // ── 批量模式: "完成并朗读" 按钮 ──
-            if (!instantMode) {
+            if (!state.instantMode) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Button(
-                    onClick = { onFinish() },
+                    onClick = { ChordSession.speakConverted() },
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(44.dp),
-                    enabled = ttsInitialized && !isSpeaking && outputText.isNotBlank(),
+                    enabled = state.ttsInitialized && !state.isSpeaking && state.outputText.isNotBlank(),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = MaterialTheme.colorScheme.primary
                     )
                 ) {
                     Text(
-                        text = if (isSpeaking) "朗读中…" else "🔊 完成并朗读",
+                        text = if (state.isSpeaking) "朗读中…" else "🔊 完成并朗读",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -489,7 +516,7 @@ fun ChordInputScreen() {
             // ── 提示 ──
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "多指同时按下多个键组成和弦 · 声母→介音→韵基→声调 · 输出拼音+数字如 zhong1",
+                text = "多指同时按下多个键组成和弦 · 声母→介音→韵基→声调 · 输出拼音+数字如 zhong1 · 5键全按=清空重来",
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                 textAlign = TextAlign.Center,

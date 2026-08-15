@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">InputSpeak</string>
+    <string name="accessibility_service_label">五键发声（全局按键）</string>
+    <string name="accessibility_service_description">开启后，可在任意应用中用 A–E 五个按键进行五键和弦输入并语音朗读。仅在应用内打开「全局监听」开关时拦截按键，关闭开关后不影响其他应用使用键盘。</string>
 </resources>

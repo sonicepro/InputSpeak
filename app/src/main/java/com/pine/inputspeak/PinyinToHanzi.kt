@@ -478,6 +478,16 @@ class PinyinToHanzi {
     }
 
     /**
+     * 拼写归一化：ü 在 j/q/x 后按标准拼音省去两点（jü→ju、qü→qu、xü→xu）。
+     * 和弦引擎的撮口呼输出保留 ü（如 xüe3），查表前统一转成标准拼写；
+     * n/l 后的 ü（lü、nü）保持原样，不受影响。
+     */
+    private fun normalizeKey(raw: String): String =
+        raw.replace("jü", "ju")
+            .replace("qü", "qu")
+            .replace("xü", "xu")
+
+    /**
      * 通过拼音和声调数字转汉字。
      *
      * @param pinyin 拼音小写字母（不含声调），如 "qing"
@@ -485,7 +495,7 @@ class PinyinToHanzi {
      * @return 对应的最常用汉字；未找到返回 null
      */
     fun convert(pinyin: String, tone: Int): String? {
-        val base = pinyin.lowercase()
+        val base = normalizeKey(pinyin.lowercase())
         // 轻声(5)直接转1声
         val t = if (tone == 5) 1 else tone
         return map["${base}${t}"]
@@ -498,7 +508,7 @@ class PinyinToHanzi {
      * @return 对应的最常用汉字；未找到返回 null
      */
     fun convert(input: String): String? {
-        val key = input.lowercase()
+        val key = normalizeKey(input.lowercase())
         map[key]?.let { return it }
         // 轻声(5)直接转1声
         if (key.endsWith("5")) {
