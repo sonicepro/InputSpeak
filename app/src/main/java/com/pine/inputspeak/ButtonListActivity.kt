@@ -92,6 +92,7 @@ fun requestIgnoreBatteryOptimizations(context: Context) {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ChordInputScreen() {
     val context = LocalContext.current
@@ -111,6 +112,9 @@ fun ChordInputScreen() {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+
+    // ── 设置底部弹层显隐 ──
+    var showSettings by remember { mutableStateOf(false) }
 
     // ── Android 13+ 通知权限（全局监听常驻通知需要） ──
     val notifPermissionLauncher = rememberLauncherForActivityResult(
@@ -141,139 +145,23 @@ fun ChordInputScreen() {
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // ── 标题 ──
-            Text(
-                text = "🎹 五键和弦拼音输入法",
-                fontSize = 18.sp,
-                fontWeight = FontWeight.Bold,
-                modifier = Modifier.padding(bottom = 8.dp)
-            )
-
-            // ── 全局按键发声控制区 ──
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(
-                    containerColor = if (state.globalListening)
-                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
-                    else
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                )
+            // ── 菜单栏：标题 + 设置入口 ──
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 8.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(12.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "♿ 全局按键发声",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = when {
-                                !supportsGlobalListening -> "系统不支持"
-                                !accessibilityEnabled -> "服务未开启"
-                                !state.serviceConnected -> "服务未连接"
-                                state.globalListening -> "监听中"
-                                else -> "监听已暂停"
-                            },
-                            fontSize = 12.sp,
-                            color = if (state.globalListening)
-                                MaterialTheme.colorScheme.primary
-                            else
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    if (!supportsGlobalListening) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "全局按键需要 Android 8.0 及以上系统，当前版本仅支持应用内输入。",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.error
-                        )
-                    } else if (!accessibilityEnabled) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "开启无障碍服务后，在任意应用（微信、短信、浏览器…）按 A–E 五键即可发声。",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Button(
-                            onClick = {
-                                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(40.dp)
-                        ) {
-                            Text("去系统设置开启无障碍服务", fontSize = 14.sp)
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "全局监听",
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Switch(
-                                checked = state.globalListening,
-                                onCheckedChange = { on ->
-                                    if (on) enableGlobalListening() else ChordSession.setGlobalListening(false)
-                                },
-                                modifier = Modifier.height(28.dp)
-                            )
-                        }
-                        if (state.globalListening) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "任意界面按 A–E 五键发声 · 五键全按清空 · 通知栏一键暂停 · 后台常驻保护中",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        if (!state.serviceConnected) {
-                            Spacer(modifier = Modifier.height(2.dp))
-                            Text(
-                                text = "服务未连接：应用可能被系统「强行停止」，重新打开本应用即可恢复。",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                        if (!ignoringBattery) {
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "⚠ 未允许后台运行，可能被系统清理",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                                TextButton(onClick = { requestIgnoreBatteryOptimizations(context) }) {
-                                    Text("允许后台运行", fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
+                Text(
+                    text = "🎹 五键和弦拼音输入法",
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                IconButton(onClick = { showSettings = true }) {
+                    Text("⚙", fontSize = 22.sp)
                 }
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
 
             // ── 输出文本区 ──
             Surface(
@@ -336,7 +224,7 @@ fun ChordInputScreen() {
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // ── TTS 状态 + 模式切换 ──
+            // ── TTS 状态 + 当前方案 ──
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -362,17 +250,16 @@ fun ChordInputScreen() {
                             MaterialTheme.colorScheme.onErrorContainer
                     )
                 }
-                // 模式切换开关
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                // 当前方案（在 ⚙ 设置面板中切换）
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = RoundedCornerShape(6.dp)
+                ) {
                     Text(
-                        text = if (state.instantMode) "逐字" else "批量",
+                        text = "方案: ${state.schemeDisplayName}",
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Switch(
-                        checked = state.instantMode,
-                        onCheckedChange = { ChordSession.setInstantMode(it) },
-                        modifier = Modifier.height(28.dp)
+                        color = MaterialTheme.colorScheme.onSecondaryContainer
                     )
                 }
             }
@@ -389,16 +276,17 @@ fun ChordInputScreen() {
             ) {
                 // 当前阶段
                 Surface(
-                    color = when (state.phase) {
-                        ChordEngine.Phase.INITIAL -> MaterialTheme.colorScheme.primaryContainer
-                        ChordEngine.Phase.MEDIAL -> MaterialTheme.colorScheme.secondaryContainer
-                        ChordEngine.Phase.RHYME_BASE -> MaterialTheme.colorScheme.tertiaryContainer
-                        ChordEngine.Phase.TONE -> MaterialTheme.colorScheme.errorContainer
+                    color = when (state.stageId) {
+                        "initial", "letters" -> MaterialTheme.colorScheme.primaryContainer
+                        "medial" -> MaterialTheme.colorScheme.secondaryContainer
+                        "rhyme" -> MaterialTheme.colorScheme.tertiaryContainer
+                        "tone" -> MaterialTheme.colorScheme.errorContainer
+                        else -> MaterialTheme.colorScheme.surfaceVariant
                     },
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = "阶段: ${state.phaseLabel}",
+                        text = "阶段: ${state.stageLabel}",
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Medium
@@ -516,12 +404,219 @@ fun ChordInputScreen() {
             // ── 提示 ──
             Spacer(modifier = Modifier.height(8.dp))
             Text(
-                text = "多指同时按下多个键组成和弦 · 声母→介音→韵基→声调 · 输出拼音+数字如 zhong1 · 5键全按=清空重来",
+                text = if (state.schemeId == "v2") {
+                    "2~5键和弦拼字母 · 单按A–D选声调(1-4)结束 · 单按E清空 · 输出如 zhong1 · 轻声用1声"
+                } else {
+                    "多指同时按下多个键组成和弦 · 声母→介音→韵基→声调 · 输出拼音+数字如 zhong1 · 5键全按=清空重来"
+                },
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                 textAlign = TextAlign.Center,
                 lineHeight = 15.sp
             )
+        }
+    }
+
+    // ── 设置底部弹层：所有设置项集中于此 ──
+    if (showSettings) {
+        ModalBottomSheet(onDismissRequest = { showSettings = false }) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 16.dp)
+                    .padding(bottom = 24.dp)
+            ) {
+                // 标题
+                Text(
+                    text = "⚙ 设置",
+                    fontSize = 16.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(bottom = 12.dp)
+                )
+
+                // ── 输入方案 ──
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "⌨ 输入方案",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                    SingleChoiceSegmentedButtonRow {
+                        SegmentedButton(
+                            selected = state.schemeId == "v1",
+                            onClick = { ChordSession.setScheme("v1") },
+                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                        ) {
+                            Text("拼音编码", fontSize = 12.sp)
+                        }
+                        SegmentedButton(
+                            selected = state.schemeId == "v2",
+                            onClick = { ChordSession.setScheme("v2") },
+                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                        ) {
+                            Text("字母直输", fontSize = 12.sp)
+                        }
+                    }
+                }
+
+                // ── 全局按键发声 ──
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (state.globalListening)
+                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                        else
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "♿ 全局按键发声",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = when {
+                                    !supportsGlobalListening -> "系统不支持"
+                                    !accessibilityEnabled -> "服务未开启"
+                                    !state.serviceConnected -> "服务未连接"
+                                    state.globalListening -> "监听中"
+                                    else -> "监听已暂停"
+                                },
+                                fontSize = 12.sp,
+                                color = if (state.globalListening)
+                                    MaterialTheme.colorScheme.primary
+                                else
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        if (!supportsGlobalListening) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "全局按键需要 Android 8.0 及以上系统，当前版本仅支持应用内输入。",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        } else if (!accessibilityEnabled) {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "开启无障碍服务后，在任意应用（微信、短信、浏览器…）按 A–E 五键即可发声。",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Button(
+                                onClick = {
+                                    context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp)
+                            ) {
+                                Text("去系统设置开启无障碍服务", fontSize = 14.sp)
+                            }
+                        } else {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "全局监听",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Switch(
+                                    checked = state.globalListening,
+                                    onCheckedChange = { on ->
+                                        if (on) enableGlobalListening() else ChordSession.setGlobalListening(false)
+                                    },
+                                    modifier = Modifier.height(28.dp)
+                                )
+                            }
+                            if (state.globalListening) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "任意界面按 A–E 五键发声 · 通知栏一键暂停 · 后台常驻保护中",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                            if (!state.serviceConnected) {
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "服务未连接：应用可能被系统「强行停止」，重新打开本应用即可恢复。",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                            if (!ignoringBattery) {
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "⚠ 未允许后台运行，可能被系统清理",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                    TextButton(onClick = { requestIgnoreBatteryOptimizations(context) }) {
+                                        Text("允许后台运行", fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // ── 朗读模式（逐字/批量） ──
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column {
+                        Text(
+                            text = "🔊 朗读模式",
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                        Text(
+                            text = if (state.instantMode) "逐字：每输入一个音节立即朗读" else "批量：全部输入后统一朗读",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(
+                        checked = state.instantMode,
+                        onCheckedChange = { ChordSession.setInstantMode(it) },
+                        modifier = Modifier.height(28.dp)
+                    )
+                }
+            }
         }
     }
 }

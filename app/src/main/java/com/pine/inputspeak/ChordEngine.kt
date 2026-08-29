@@ -1,19 +1,23 @@
 package com.pine.inputspeak
 
 /**
- * 五键和弦拼音输入法 — 核心引擎。
+ * 五键和弦拼音输入法 — 方案1（拼音编码）核心引擎。
  *
  * 五键标记为 A B C D E，每次可同时按下任意组合（和弦）。
  * 采用四段式输入：声母 → 介音 → 韵基 → 声调。
+ * 五键全按 = 清空全部（通过 [SchemeResult.clearRequested] 告知会话层执行）。
  *
  * 和弦总数: C(5,1)+C(5,2)+C(5,3)+C(5,4)+C(5,5) = 31 种。
  *
  * 用法：
  *   val engine = ChordEngine()
- *   val result = engine.processChord(setOf("A", "B"))  // 返回 ChordResult
+ *   val result = engine.processChord(setOf("A", "B"))  // 返回 SchemeResult
  *   engine.reset()  // 重置状态机
  */
-class ChordEngine {
+class ChordEngine : InputScheme {
+
+    override val id = "v1"
+    override val displayName = "拼音编码"
 
     /** 输入阶段 */
     enum class Phase {
@@ -27,27 +31,20 @@ class ChordEngine {
         TONE
     }
 
-    /**
-     * 每次和弦处理后的结果。
-     * @param phase 当前所在阶段（处理后的新阶段）
-     * @param decoded 本次和弦解码出的拼音片段
-     * @param syllable 当前已累积的拼音音节
-     * @param complete 音节是否已完整（声调输入完毕）
-     * @param hanzi 若音节完整，对应的汉字；否则为 null
-     * @param phaseLabel 当前阶段的中文标签
-     */
-    data class ChordResult(
-        val phase: Phase,
-        val decoded: String,
-        val syllable: String,
-        val complete: Boolean,
-        val hanzi: String?,
-        val phaseLabel: String
-    )
-
     // ── 内部状态 ──
     var phase: Phase = Phase.INITIAL
         private set
+
+    override val stageId: String
+        get() = when (phase) {
+            Phase.INITIAL -> "initial"
+            Phase.MEDIAL -> "medial"
+            Phase.RHYME_BASE -> "rhyme"
+            Phase.TONE -> "tone"
+        }
+
+    override val stageLabel: String
+        get() = phaseLabel()
 
     private var initialConsonant = ""   // 声母
     private var medialKey = ""          // 介音键 (A/B/C/D)
@@ -128,10 +125,14 @@ class ChordEngine {
      * @param chord 按下的键集合，如 setOf("A", "B")
      * @return 处理结果
      */
-    fun processChord(chord: Set<String>): ChordResult {
+    override fun processChord(chord: Set<String>): SchemeResult {
         val chordKey = chord.toList().sorted().joinToString("")
         if (chordKey.isEmpty()) {
-            return ChordResult(phase, "", currentSyllable(), false, null, phaseLabel())
+            return SchemeResult("", currentSyllable(), false, null, stageLabel, stageId)
+        }
+        // 五键全按 — 清空全部（方案1 的规则，由会话层执行清空）
+        if (chordKey == "ABCDE") {
+            return SchemeResult("清空", "", false, null, "声母", "initial", clearRequested = true)
         }
 
         return when (phase) {
@@ -143,7 +144,7 @@ class ChordEngine {
     }
 
     /** 重置状态机，开始新音节 */
-    fun reset() {
+    override fun reset() {
         phase = Phase.INITIAL
         initialConsonant = ""
         medialKey = ""
@@ -154,7 +155,7 @@ class ChordEngine {
     }
 
     /** 当前已累积的拼音字符串 */
-    fun currentSyllable(): String {
+    override fun currentSyllable(): String {
         if (initialConsonant.isEmpty() && rhymeBaseValue.isEmpty()) return ""
         val vowel = resolveVowel()
         var syl = initialConsonant + vowel
@@ -169,56 +170,54 @@ class ChordEngine {
     // 阶段处理
     // ═══════════════════════════════════════════════
 
-    private fun processInitial(key: String): ChordResult {
+    private fun processInitial(key: String): SchemeResult {
         val shengmu = initialMap[key]
         if (shengmu == null) {
             // 无效和弦 — 忽略，保持在 INITIAL 阶段
-            return ChordResult(Phase.INITIAL, "?", "", false, null, phaseLabel())
+            return SchemeResult("?", "", false, null, stageLabel, stageId)
         }
         initialConsonant = shengmu
         phase = Phase.MEDIAL
-        return ChordResult(Phase.MEDIAL, shengmu.ifEmpty { "∅(零)" }, shengmu, false, null, phaseLabel())
+        return SchemeResult(shengmu.ifEmpty { "∅(零)" }, shengmu, false, null, stageLabel, stageId)
     }
 
-    private fun processMedial(key: String): ChordResult {
+    private fun processMedial(key: String): SchemeResult {
         val medial = medialMap[key]
         if (medial == null) {
-            return ChordResult(Phase.MEDIAL, "?", currentSyllable(), false, null, phaseLabel())
+            return SchemeResult("?", currentSyllable(), false, null, stageLabel, stageId)
         }
         medialKey = key
         medialValue = medial
         phase = Phase.RHYME_BASE
-        return ChordResult(
-            Phase.RHYME_BASE,
+        return SchemeResult(
             medial.ifEmpty { "无介音" },
             currentSyllable(),
             false, null,
-            phaseLabel()
+            stageLabel, stageId
         )
     }
 
-    private fun processRhymeBase(key: String): ChordResult {
+    private fun processRhymeBase(key: String): SchemeResult {
         val base = rhymeBaseMap[key]
         if (base == null) {
-            return ChordResult(Phase.RHYME_BASE, "?", currentSyllable(), false, null, phaseLabel())
+            return SchemeResult("?", currentSyllable(), false, null, stageLabel, stageId)
         }
         rhymeBaseChord = key
         rhymeBaseValue = base
         phase = Phase.TONE
         val vowel = resolveVowel()
-        return ChordResult(
-            Phase.TONE,
+        return SchemeResult(
             vowel,
             initialConsonant + vowel,
             false, null,
-            phaseLabel()
+            stageLabel, stageId
         )
     }
 
-    private fun processTone(key: String): ChordResult {
+    private fun processTone(key: String): SchemeResult {
         val t = toneMap[key]
         if (t == null) {
-            return ChordResult(Phase.TONE, "?", currentSyllable(), false, null, phaseLabel())
+            return SchemeResult("?", currentSyllable(), false, null, stageLabel, stageId)
         }
         tone = t
         val vowel = resolveVowel()
@@ -239,13 +238,13 @@ class ChordEngine {
         rhymeBaseValue = ""
         tone = 0
 
-        return ChordResult(
-            Phase.INITIAL,
+        return SchemeResult(
             t.toString(),
             syllableWithTone,
             true,
             null,  // 不自动转汉字 — 由 UI 层决定何时转换
-            "完成 ✓"
+            "完成 ✓",
+            "initial"
         )
     }
 
