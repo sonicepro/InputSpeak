@@ -34,6 +34,8 @@ data class SessionState(
     /** 按压中组合松开后将解码出的内容预览（如 "b"）；无按压时为空串 */
     val chordPreview: String = "",
     val instantMode: Boolean = true,
+    /** 清空键行为：false=清空全部（默认）；true=退格（方案1五键全按 / 方案2单按E 触发时执行） */
+    val clearActionBackspace: Boolean = false,
     val ttsInitialized: Boolean = false,
     val ttsStatus: String = "TTS: 初始化中…",
     val isSpeaking: Boolean = false,
@@ -58,6 +60,7 @@ object ChordSession {
     private const val PREFS_NAME = "chord_prefs"
     private const val KEY_GLOBAL_LISTENING = "global_listening"
     private const val KEY_INPUT_SCHEME = "input_scheme"
+    private const val KEY_CLEAR_ACTION = "clear_action"
 
     private val _state = MutableStateFlow(SessionState())
     val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -93,6 +96,7 @@ object ChordSession {
         scheme = createScheme(prefs!!.getString(KEY_INPUT_SCHEME, "v2") ?: "v2")
         _state.value = _state.value.copy(
             globalListening = prefs!!.getBoolean(KEY_GLOBAL_LISTENING, false),
+            clearActionBackspace = prefs!!.getBoolean(KEY_CLEAR_ACTION, false),
             schemeId = scheme.id,
             schemeDisplayName = scheme.displayName,
             stageId = scheme.stageId,
@@ -119,6 +123,12 @@ object ChordSession {
 
     fun setInstantMode(on: Boolean) {
         _state.value = _state.value.copy(instantMode = on)
+    }
+
+    /** 清空键行为设置：false=清空全部，true=退格。持久化保存。 */
+    fun setClearActionBackspace(on: Boolean) {
+        _state.value = _state.value.copy(clearActionBackspace = on)
+        prefs?.edit()?.putBoolean(KEY_CLEAR_ACTION, on)?.apply()
     }
 
     // ═══════════════════════════════════════════════
@@ -173,7 +183,8 @@ object ChordSession {
                 // 和弦完成 — 送入引擎（清空等规则由方案自行判定）
                 val result = scheme.processChord(chord)
                 if (result.clearRequested) {
-                    clearAll()
+                    // 清空键行为可配置：清空全部 / 退格
+                    if (_state.value.clearActionBackspace) backspace() else clearAll()
                     return
                 }
                 decodedInfo = result.decoded

@@ -12,6 +12,7 @@ import android.os.PowerManager
 import android.provider.Settings
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -92,43 +93,14 @@ fun ChordInputScreen() {
     val context = LocalContext.current
     val state by ChordSession.state.collectAsState()
 
-    // ── 无障碍服务启用状态 + 电池优化白名单（从系统设置返回后刷新） ──
-    var accessibilityEnabled by remember { mutableStateOf(isAccessibilityServiceEnabled(context)) }
-    var ignoringBattery by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                accessibilityEnabled = isAccessibilityServiceEnabled(context)
-                ignoringBattery = isIgnoringBatteryOptimizations(context)
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
-
-    // ── 设置底部弹层显隐 ──
+    // ── 设置页全屏显示：打开时整页替换输入界面 ──
     var showSettings by remember { mutableStateOf(false) }
-
-    // ── Android 13+ 通知权限（全局监听常驻通知需要） ──
-    val notifPermissionLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        if (granted) ChordSession.setGlobalListening(true)
+    if (showSettings) {
+        SettingsScreen(onBack = { showSettings = false })
+        return
     }
 
-    fun enableGlobalListening() {
-        if (Build.VERSION.SDK_INT >= 33 &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-            PackageManager.PERMISSION_GRANTED
-        ) {
-            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-        } else {
-            ChordSession.setGlobalListening(true)
-        }
-    }
-
-    val supportsGlobalListening = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+    val clearWord = if (state.clearActionBackspace) "退格" else "清空"
 
     // ── UI ──
     Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
@@ -411,9 +383,9 @@ fun ChordInputScreen() {
             Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = if (state.schemeId == "v2") {
-                    "2~5键和弦拼字母 · 单按A–D选声调(1-4)结束 · 单按E清空 · 输出如 zhong1 · 轻声用1声"
+                    "2~5键和弦拼字母 · 单按A–D选声调(1-4)结束 · 单按E${clearWord} · 输出如 zhong1 · 轻声用1声"
                 } else {
-                    "多指同时按下多个键组成和弦 · 声母→介音→韵基→声调 · 输出拼音+数字如 zhong1 · 5键全按=清空重来"
+                    "多指同时按下多个键组成和弦 · 声母→介音→韵基→声调 · 输出拼音+数字如 zhong1 · 5键全按=${clearWord}"
                 },
                 fontSize = 11.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
@@ -423,23 +395,81 @@ fun ChordInputScreen() {
         }
     }
 
-    // ── 设置底部弹层：所有设置项集中于此 ──
-    if (showSettings) {
-        ModalBottomSheet(onDismissRequest = { showSettings = false }) {
-            Column(
+}
+
+/**
+ * 全屏设置页：输入方案 / 全局按键发声 / 朗读模式 / 清空键行为。
+ * 由 [ChordInputScreen] 点击 ⚙ 时整页替换输入界面；返回键或 ← 按钮关闭。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val state by ChordSession.state.collectAsState()
+
+    // ── 无障碍服务启用状态 + 电池优化白名单（从系统设置返回后刷新） ──
+    var accessibilityEnabled by remember { mutableStateOf(isAccessibilityServiceEnabled(context)) }
+    var ignoringBattery by remember { mutableStateOf(isIgnoringBatteryOptimizations(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                accessibilityEnabled = isAccessibilityServiceEnabled(context)
+                ignoringBattery = isIgnoringBatteryOptimizations(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // ── Android 13+ 通知权限（全局监听常驻通知需要） ──
+    val notifPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) ChordSession.setGlobalListening(true)
+    }
+
+    fun enableGlobalListening() {
+        if (Build.VERSION.SDK_INT >= 33 &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            ChordSession.setGlobalListening(true)
+        }
+    }
+
+    val supportsGlobalListening = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+
+    // 返回键关闭设置页
+    BackHandler(onBack = onBack)
+
+    Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 24.dp)
+        ) {
+            // ── 顶栏：返回 + 标题 ──
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp)
-                    .padding(bottom = 24.dp)
+                    .padding(bottom = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // 标题
+                TextButton(onClick = onBack) {
+                    Text("← 返回", fontSize = 15.sp)
+                }
                 Text(
                     text = "⚙ 设置",
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 12.dp)
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
                 )
+            }
 
                 // ── 输入方案 ──
                 Column(
@@ -623,7 +653,46 @@ fun ChordInputScreen() {
                         modifier = Modifier.height(28.dp)
                     )
                 }
-            }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                // ── 清空键行为 ──
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 4.dp)
+                ) {
+                    Text(
+                        text = "🚫 清空键行为",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                    Text(
+                        text = if (state.schemeId == "v2") "方案2：单按 E 键时执行" else "方案1：五键全按时执行",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                        SegmentedButton(
+                            selected = !state.clearActionBackspace,
+                            onClick = { ChordSession.setClearActionBackspace(false) },
+                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("清空", fontSize = 13.sp, maxLines = 1)
+                        }
+                        SegmentedButton(
+                            selected = state.clearActionBackspace,
+                            onClick = { ChordSession.setClearActionBackspace(true) },
+                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("退格", fontSize = 13.sp, maxLines = 1)
+                        }
+                    }
+                }
         }
     }
 }
