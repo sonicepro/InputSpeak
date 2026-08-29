@@ -166,6 +166,132 @@ class ChordEngine : InputScheme {
         }
     }
 
+    // ═══════════════════════════════════════════════
+    // 练习支持：和弦规划 + 专项题目表
+    // ═══════════════════════════════════════════════
+
+    /**
+     * 打字练习规划：把「拼音+声调」拆成 声母→介音→韵基→声调 四步和弦。
+     * 用暴力模拟实现——枚举 声母×介音×韵基×声调 全部组合喂给临时引擎，
+     * 产出与目标完全一致者入选，因此与输入规则永远一致（含零声母归一化）。
+     */
+    override fun chordPlanFor(syllableTone: String): List<ChordStep>? {
+        val tone = syllableTone.lastOrNull()?.digitToIntOrNull() ?: return null
+        if (tone !in 1..5) return null
+        val pinyin = syllableTone.dropLast(1)
+        if (pinyin.isEmpty()) return null
+
+        val candidates = mutableListOf<List<ChordStep>>()
+        for ((initChord, initial) in initialMap) {
+            for ((medialChord, medial) in medialMap) {
+                for ((rhymeChord, _) in rhymeBaseMap) {
+                    for ((toneChord, t) in toneMap) {
+                        if (t != tone) continue
+                        val sim = ChordEngine()
+                        sim.processChord(chordStringToKeys(initChord))
+                        sim.processChord(chordStringToKeys(medialChord))
+                        sim.processChord(chordStringToKeys(rhymeChord))
+                        val r = sim.processChord(chordStringToKeys(toneChord))
+                        if (r.complete && r.syllable == syllableTone) {
+                            val vowel = resolveVowelFor(medial, rhymeChord)
+                            candidates.add(
+                                listOf(
+                                    ChordStep(initChord, initial.ifEmpty { "零声母" }),
+                                    ChordStep(medialChord, if (medial.isEmpty()) "无介音" else "介音 $medial"),
+                                    ChordStep(rhymeChord, "韵基 $vowel"),
+                                    ChordStep(toneChord, tone.toString())
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (candidates.isEmpty()) return null
+        // 多解确定性偏好：
+        // 1) 翘舌/平舌声母后的 i 韵母 → 舌尖元音特例 ABCE（如 shi）；
+        // 2) 同一韵母可自包含（无介音）输入时优先无介音路线（如 in=BC、un=AD）；
+        // 3) 其余按映射表插入序取首个（如普通 i 优先 D）。
+        val retroflex = setOf("zh", "ch", "sh", "r", "z", "c", "s")
+        return candidates.maxWithOrNull(compareBy { plan ->
+            var score = 0
+            if (plan[1].chord == "A") score += 1                     // 无介音路线优先
+            if (plan[0].label in retroflex && plan[2].chord == "ABCE") score += 2
+            score
+        })
+    }
+
+    override fun drillItems(kind: DrillKind): List<DrillItem> = when (kind) {
+        DrillKind.INITIAL -> initialMap.map { (chord, initial) ->
+            DrillItem(
+                target = initial.ifEmpty { "零声母" },
+                subtitle = initialGroup(initial),
+                steps = listOf(ChordStep(chord, initial.ifEmpty { "零声母" }))
+            )
+        }
+        DrillKind.FINAL -> finalDrillItems()
+        DrillKind.TONE -> toneMap.map { (chord, t) ->
+            DrillItem(
+                target = t.toString(),
+                subtitle = toneName(t),
+                steps = listOf(ChordStep(chord, toneName(t)))
+            )
+        }
+        else -> emptyList()
+    }
+
+    /** 声母发音部位分组（练习副标题） */
+    private fun initialGroup(initial: String): String = when (initial) {
+        "" -> "零声母"
+        "b", "p", "m", "f" -> "唇音"
+        "d", "t", "n", "l" -> "舌尖中"
+        "g", "k", "h" -> "舌根音"
+        "j", "q", "x" -> "舌面音"
+        "zh", "ch", "sh", "r" -> "翘舌音"
+        else -> "平舌音"   // z, c, s
+    }
+
+    /**
+     * 介音韵母练习题目表：枚举 介音×韵基 组合，用标准韵母白名单过滤无效组合
+     * （如 iai、uao），首个命中即定案——自包含韵母（in/un/ün/ing…）因此走无介音路线。
+     * 白名单即标准拼音韵母表（不含舌尖元音 -i：它依赖声母，交由打字练习覆盖）。
+     */
+    private fun finalDrillItems(): List<DrillItem> {
+        val validFinals = setOf(
+            // 开口呼
+            "a", "o", "e", "i", "u", "ai", "ei", "ao", "ou",
+            "an", "en", "in", "un", "ün", "ang", "eng", "ong", "er",
+            // 齐齿呼
+            "ia", "ie", "iao", "iu", "ian", "iang", "ing", "iong",
+            // 合口呼
+            "ua", "uo", "uai", "ui", "uan", "uang", "ueng",
+            // 撮口呼
+            "üe", "üan"
+        )
+        val claimed = linkedMapOf<String, DrillItem>()
+        for ((medialChord, medial) in medialMap) {
+            for ((rhymeChord, _) in rhymeBaseMap) {
+                val vowel = resolveVowelFor(medial, rhymeChord)
+                if (vowel !in validFinals || claimed.containsKey(vowel)) continue
+                val hu = when (medial) {
+                    "" -> "开口呼"
+                    "i" -> "齐齿呼"
+                    "u" -> "合口呼"
+                    else -> "撮口呼"
+                }
+                claimed[vowel] = DrillItem(
+                    target = vowel,
+                    subtitle = hu,
+                    steps = listOf(
+                        ChordStep(medialChord, if (medial.isEmpty()) "无介音" else "介音 $medial"),
+                        ChordStep(rhymeChord, "韵基 $vowel")
+                    )
+                )
+            }
+        }
+        return claimed.values.toList()
+    }
+
     /** 重置状态机，开始新音节 */
     override fun reset() {
         phase = Phase.INITIAL
@@ -338,6 +464,7 @@ class ChordEngine : InputScheme {
         "AB" -> "uan"
         "AC" -> "un"       // u + en → un
         "CD" -> "uang"
+        "BCD" -> "ong"     // u + ng → ong（zhong 亦可走 u 介音路线）
         // 自包含
         "AD" -> "un"
         else -> "u" + (rhymeBaseMap[key] ?: "")

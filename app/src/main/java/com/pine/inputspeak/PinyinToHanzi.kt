@@ -535,6 +535,13 @@ class PinyinToHanzi {
             }
         }
     }
+
+    /**
+     * 练习词库：全部「拼音+声调 → 汉字」条目，按 key 排序保证顺序稳定。
+     * 供打字练习抽题（规划失败的目标由调用方过滤）。
+     */
+    fun entries(): List<Pair<String, String>> =
+        map.entries.sortedBy { it.key }.map { it.key to it.value }
 }
 
 // ═══════════════════════════════════════════════

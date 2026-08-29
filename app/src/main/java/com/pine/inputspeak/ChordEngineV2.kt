@@ -103,6 +103,59 @@ class ChordEngineV2 : InputScheme {
         return letterMap[chordKey] ?: "?"
     }
 
+    // ═══════════════════════════════════════════════
+    // 练习支持：和弦规划 + 专项题目表
+    // ═══════════════════════════════════════════════
+
+    /**
+     * 打字练习规划：逐字母反查和弦 + 声调单键（如 zhong1 → z/h/o/n/g/1 六步）。
+     * 含 ü 或 5 声的目标无法表达，返回 null。
+     */
+    override fun chordPlanFor(syllableTone: String): List<ChordStep>? {
+        val tone = syllableTone.lastOrNull()?.digitToIntOrNull() ?: return null
+        if (tone !in 1..4) return null   // v2 只有 1–4 声
+        val pinyin = syllableTone.dropLast(1)
+        if (pinyin.isEmpty()) return null
+
+        val chordByLetter = letterMap.entries.associate { (k, v) -> v to k }
+        val steps = mutableListOf<ChordStep>()
+        for (ch in pinyin) {
+            val letter = ch.lowercaseChar().toString()
+            val chord = chordByLetter[letter] ?: return null   // ü 等无法表达
+            steps.add(ChordStep(chord, letter))
+        }
+        val toneChord = toneMap.entries.firstOrNull { it.value == tone }?.key ?: return null
+        steps.add(ChordStep(toneChord, tone.toString()))
+        return steps
+    }
+
+    override fun drillItems(kind: DrillKind): List<DrillItem> = when (kind) {
+        DrillKind.LETTER -> {
+            val chordByLetter = letterMap.entries.associate { (k, v) -> v to k }
+            ('a'..'z').map { c ->
+                val letter = c.toString()
+                val chord = chordByLetter[letter]
+                if (chord == null) {
+                    DrillItem(target = letter, subtitle = "无映射", steps = emptyList())
+                } else {
+                    DrillItem(
+                        target = letter,
+                        subtitle = "${chord.length}键",
+                        steps = listOf(ChordStep(chord, "字母 $letter"))
+                    )
+                }
+            }
+        }
+        DrillKind.TONE -> toneMap.map { (chord, t) ->
+            DrillItem(
+                target = t.toString(),
+                subtitle = toneName(t),
+                steps = listOf(ChordStep(chord, "声调 $t"))
+            )
+        }
+        else -> emptyList()
+    }
+
     override fun reset() {
         buffer = ""
     }

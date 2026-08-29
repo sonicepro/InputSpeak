@@ -31,6 +31,12 @@
             </intent-filter>
         </activity>
 
+        <!-- 按键练习界面 -->
+        <activity
+            android:name=".PracticeActivity"
+            android:exported="false"
+            android:theme="@style/Theme.InputSpeak" />
+
         <!-- 全局按键无障碍服务：任意界面拦截 A–E 五键 -->
         <service
             android:name=".ChordAccessibilityService"

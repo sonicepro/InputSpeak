@@ -22,6 +22,52 @@ data class SchemeResult(
 )
 
 /**
+ * 练习用：某一步该按的和弦及该步含义。
+ * chord 为排序后的键串（如 "CD"），与按键顺序无关；label 为该步含义（如 "zh"、"介音 u"、"韵基 ong"、"1"）。
+ */
+data class ChordStep(
+    val chord: String,
+    val label: String
+)
+
+/**
+ * 练习用：一道题。target 为显示目标（如 "b"、"ian"、"zhong1"），
+ * subtitle 为附加说明（发音部位 / 呼类 / 声调名 / 键数），steps 为逐步和弦。
+ */
+data class DrillItem(
+    val target: String,
+    val subtitle: String = "",
+    val steps: List<ChordStep>
+)
+
+/** 练习类型 */
+enum class DrillKind {
+    /** 字母练习（方案2）：a–z → 和弦 */
+    LETTER,
+    /** 声母练习（方案1）：22 个声母（含零声母）→ 和弦 */
+    INITIAL,
+    /** 介音韵母练习（方案1）：介音键 + 韵基和弦 */
+    FINAL,
+    /** 声调练习（方案1）：1–4 声 + 轻声 → 单键 */
+    TONE,
+    /** 打字练习（两方案通用）：完整音节逐段输入 */
+    WORD
+}
+
+/** 声调数字 → 中文名（练习副标题用） */
+fun toneName(t: Int): String = when (t) {
+    1 -> "阴平(1声)"
+    2 -> "阳平(2声)"
+    3 -> "上声(3声)"
+    4 -> "去声(4声)"
+    5 -> "轻声"
+    else -> "?"
+}
+
+/** 和弦字符串 → 键集合（内部工具，两引擎共用） */
+internal fun chordStringToKeys(chord: String): Set<String> = chord.map { it.toString() }.toSet()
+
+/**
  * 输入方案接口 — 五键和弦输入法的可切换规则。
  *
  * [ChordEngine]（方案1）与 [ChordEngineV2]（方案2）都实现该接口，
@@ -58,4 +104,14 @@ interface InputScheme {
 
     /** 删除未完成输入的末位；返回 true 表示已处理。默认不支持（整体撤销）。 */
     fun deleteLast(): Boolean = false
+
+    /**
+     * 打字练习规划：把「拼音+声调」（如 "zhong1"）拆成本方案下逐步应按的和弦
+     * （v1=声母/介音/韵基/声调四步；v2=逐字母+声调）。
+     * 方案无法表达的目标（如 v2 的 ü 韵母、5 声）返回 null。
+     */
+    fun chordPlanFor(syllableTone: String): List<ChordStep>? = null
+
+    /** 专项练习题目表（LETTER/INITIAL/FINAL/TONE）；方案不支持的专项返回空列表。 */
+    fun drillItems(kind: DrillKind): List<DrillItem> = emptyList()
 }

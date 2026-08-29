@@ -16,7 +16,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,11 +25,6 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.collectAsState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontFamily
@@ -159,8 +153,15 @@ fun ChordInputScreen() {
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
-                IconButton(onClick = { showSettings = true }) {
-                    Text("⚙", fontSize = 22.sp)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = {
+                        context.startActivity(Intent(context, PracticeActivity::class.java))
+                    }) {
+                        Text("🎯", fontSize = 22.sp)
+                    }
+                    IconButton(onClick = { showSettings = true }) {
+                        Text("⚙", fontSize = 22.sp)
+                    }
                 }
             }
 
@@ -623,83 +624,6 @@ fun ChordInputScreen() {
                     )
                 }
             }
-        }
-    }
-}
-
-// ═══════════════════════════════════════════════
-// 和弦按键组件
-// 使用 Surface + awaitPointerEventScope 实现多指同时按下检测
-// ═══════════════════════════════════════════════
-
-@Composable
-fun ChordKey(
-    label: String,
-    isPressed: Boolean,
-    onKeyDown: (String) -> Unit,
-    onKeyUp: (String) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    // 根据按键分配颜色
-    val keyColor = when (label) {
-        "A" -> Color(0xFF4CAF50)  // 绿色
-        "B" -> Color(0xFF2196F3)  // 蓝色
-        "C" -> Color(0xFFFF9800)  // 橙色
-        "D" -> Color(0xFFE91E63)  // 粉色
-        "E" -> Color(0xFF9C27B0)  // 紫色
-        else -> MaterialTheme.colorScheme.primary
-    }
-
-    val elevation = if (isPressed) 2.dp else 6.dp
-    val bgColor = if (isPressed) keyColor.copy(alpha = 0.5f) else keyColor
-
-    Surface(
-        modifier = modifier
-            .height(56.dp)
-            .shadow(elevation, RoundedCornerShape(12.dp))
-            .clip(RoundedCornerShape(12.dp))
-            .background(bgColor)
-            .pointerInput(label) {
-                awaitPointerEventScope {
-                    while (true) {
-                        // 等待手指按下
-                        val downEvent = awaitPointerEvent(PointerEventPass.Initial)
-                        val downChange = downEvent.changes.firstOrNull()
-                        if (downChange != null && downChange.pressed) {
-                            onKeyDown(label)
-                            downChange.consume()
-
-                            // 等待手指抬起
-                            var released = false
-                            while (!released) {
-                                val upEvent = awaitPointerEvent(PointerEventPass.Initial)
-                                val upChange = upEvent.changes.firstOrNull()
-                                if (upChange != null && !upChange.pressed) {
-                                    released = true
-                                    upChange.consume()
-                                } else {
-                                    // 仍按下 — 消费事件，继续等待
-                                    upEvent.changes.forEach { it.consume() }
-                                }
-                            }
-                            onKeyUp(label)
-                        }
-                    }
-                }
-            },
-        shape = RoundedCornerShape(12.dp),
-        color = bgColor
-    ) {
-        Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = label,
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = Color.White
-            )
         }
     }
 }
