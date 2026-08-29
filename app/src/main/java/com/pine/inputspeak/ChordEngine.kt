@@ -1,7 +1,7 @@
 package com.pine.inputspeak
 
 /**
- * 五键和弦拼音输入法 — 方案1（拼音编码）核心引擎。
+ * 五键发声 — 方案1（拼音编码）核心引擎。
  *
  * 五键标记为 A B C D E，每次可同时按下任意组合（和弦）。
  * 采用四段式输入：声母 → 介音 → 韵基 → 声调。
@@ -143,6 +143,29 @@ class ChordEngine : InputScheme {
         }
     }
 
+    /**
+     * 只读预览：该键组合松开后将会解码出什么，不推进状态机。
+     * 同一和弦在不同阶段含义不同，因此按当前阶段查表并模拟韵母解析。
+     */
+    override fun previewChord(chord: Set<String>): String? {
+        val chordKey = chord.toList().sorted().joinToString("")
+        if (chordKey.isEmpty()) return null
+        // 五键全按 — 任意阶段都等于清空
+        if (chordKey == "ABCDE") return "清空"
+        return when (phase) {
+            Phase.INITIAL -> {
+                val shengmu = initialMap[chordKey]
+                if (shengmu == null) "?" else shengmu.ifEmpty { "∅(零)" }
+            }
+            Phase.MEDIAL -> medialMap[chordKey]?.ifEmpty { "无介音" } ?: "?"
+            Phase.RHYME_BASE -> {
+                if (rhymeBaseMap[chordKey] == null) "?"
+                else resolveVowelFor(medialValue, chordKey)
+            }
+            Phase.TONE -> toneMap[chordKey]?.toString() ?: "?"
+        }
+    }
+
     /** 重置状态机，开始新音节 */
     override fun reset() {
         phase = Phase.INITIAL
@@ -258,22 +281,19 @@ class ChordEngine : InputScheme {
      */
     private fun resolveVowel(): String {
         if (rhymeBaseChord.isEmpty()) return ""
+        return resolveVowelFor(medialValue, rhymeBaseChord)
+    }
 
-        return when (medialValue) {
-            // 开口呼（无介音）— 韵基即韵母
-            "" -> resolveOpenMouth(rhymeBaseChord)
-
-            // 齐齿呼（i 介音）
-            "i" -> resolveIMedial(rhymeBaseChord)
-
-            // 合口呼（u 介音）
-            "u" -> resolveUMedial(rhymeBaseChord)
-
-            // 撮口呼（ü 介音）
-            "ü" -> resolveUmlautMedial(rhymeBaseChord)
-
-            else -> rhymeBaseValue
-        }
+    /**
+     * 只读解析：给定介音与韵基和弦，返回最终韵母。
+     * 与 [resolveVowel] 同规则，但不依赖当前韵基状态 — 供 [previewChord] 复用。
+     */
+    private fun resolveVowelFor(medial: String, key: String): String = when (medial) {
+        "" -> resolveOpenMouth(key)
+        "i" -> resolveIMedial(key)
+        "u" -> resolveUMedial(key)
+        "ü" -> resolveUmlautMedial(key)
+        else -> rhymeBaseMap[key] ?: ""
     }
 
     /** 开口呼：韵基即韵母（含 in/un/ün 等自包含韵基） */
@@ -291,7 +311,7 @@ class ChordEngine : InputScheme {
         "BCD" -> "ong"
         // 特殊
         "ABCD" -> "er"; "ABCE" -> "i"
-        else -> rhymeBaseValue
+        else -> rhymeBaseMap[key] ?: ""
     }
 
     /** 齐齿呼（i 介音）：介音 i + 韵基 */
@@ -306,7 +326,7 @@ class ChordEngine : InputScheme {
         "BCD" -> "iong"
         // 自包含韵基（in）不应在 i 介音后出现，但做兼容处理
         "BC" -> "in"
-        else -> "i" + rhymeBaseValue
+        else -> "i" + (rhymeBaseMap[key] ?: "")
     }
 
     /** 合口呼（u 介音）：介音 u + 韵基 */
@@ -320,7 +340,7 @@ class ChordEngine : InputScheme {
         "CD" -> "uang"
         // 自包含
         "AD" -> "un"
-        else -> "u" + rhymeBaseValue
+        else -> "u" + (rhymeBaseMap[key] ?: "")
     }
 
     /** 撮口呼（ü 介音）：介音 ü + 韵基 */
@@ -329,7 +349,7 @@ class ChordEngine : InputScheme {
         "AB" -> "üan"
         // 自包含
         "AE" -> "ün"
-        else -> "ü" + rhymeBaseValue
+        else -> "ü" + (rhymeBaseMap[key] ?: "")
     }
 
     // ═══════════════════════════════════════════════

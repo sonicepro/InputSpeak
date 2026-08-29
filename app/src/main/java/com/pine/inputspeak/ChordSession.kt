@@ -23,12 +23,16 @@ data class SessionState(
     val outputText: String = "",
     val currentSyllable: String = "",
     val decodedInfo: String = "",
-    val schemeId: String = "v1",
-    val schemeDisplayName: String = "拼音编码",
-    val stageId: String = "initial",
-    val stageLabel: String = "声母",
+    val schemeId: String = "v2",
+    val schemeDisplayName: String = "字母直接输入",
+    val stageId: String = "letters",
+    val stageLabel: String = "拼字母",
     val lastComplete: Boolean = false,
     val pressedKeys: Set<String> = emptySet(),
+    /** 本次按压手势按下过的键（与最终提交的和弦一致，多指逐个松开时不变） */
+    val formingChord: Set<String> = emptySet(),
+    /** 按压中组合松开后将解码出的内容预览（如 "b"）；无按压时为空串 */
+    val chordPreview: String = "",
     val instantMode: Boolean = true,
     val ttsInitialized: Boolean = false,
     val ttsStatus: String = "TTS: 初始化中…",
@@ -59,7 +63,7 @@ object ChordSession {
     val state: StateFlow<SessionState> = _state.asStateFlow()
 
     // ── 输入状态 ──
-    private var scheme: InputScheme = ChordEngine()
+    private var scheme: InputScheme = ChordEngineV2()
     private val pressedKeys = mutableSetOf<String>()
     private var pendingChord: Set<String> = emptySet()
     private var outputText = ""
@@ -85,7 +89,8 @@ object ChordSession {
         initialized = true
         appContext = context.applicationContext
         prefs = appContext!!.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        scheme = createScheme(prefs!!.getString(KEY_INPUT_SCHEME, "v1") ?: "v1")
+        // 默认方案：字母直接输入（v2）；用户手动切换后以持久化的选择为准
+        scheme = createScheme(prefs!!.getString(KEY_INPUT_SCHEME, "v2") ?: "v2")
         _state.value = _state.value.copy(
             globalListening = prefs!!.getBoolean(KEY_GLOBAL_LISTENING, false),
             schemeId = scheme.id,
@@ -140,8 +145,8 @@ object ChordSession {
     }
 
     private fun createScheme(id: String): InputScheme = when (id) {
-        "v2" -> ChordEngineV2()
-        else -> ChordEngine()
+        "v1" -> ChordEngine()
+        else -> ChordEngineV2()  // 默认（含未知 id 回退）
     }
 
     // ═══════════════════════════════════════════════
@@ -313,6 +318,10 @@ object ChordSession {
     // ═══════════════════════════════════════════════
 
     private fun push() {
+        // 预览基于 pendingChord（本次手势按下过的键的并集），而非当前仍按住的键：
+        // 多指逐个松开时预览保持不变，与最终提交的和弦一致。
+        val chordPreview =
+            if (pendingChord.isEmpty()) "" else (scheme.previewChord(pendingChord) ?: "")
         _state.value = _state.value.copy(
             outputText = outputText,
             currentSyllable = currentSyllable,
@@ -322,7 +331,9 @@ object ChordSession {
             stageId = scheme.stageId,
             stageLabel = scheme.stageLabel,
             lastComplete = lastComplete,
-            pressedKeys = pressedKeys.toSet()
+            pressedKeys = pressedKeys.toSet(),
+            formingChord = pendingChord,
+            chordPreview = chordPreview
         )
     }
 }

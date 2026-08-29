@@ -141,4 +141,32 @@ class ChordEngineV2Test {
         assertEquals("", engine.currentSyllable())
         assertEquals("拼字母", engine.stageLabel)
     }
+
+    // ── 只读预览：按压时即显示解码结果，且不改状态 ──
+
+    @Test
+    fun preview_letterChords_matchesDecode_withoutStateChange() {
+        engine.reset()
+        assertEquals("z", engine.previewChord(setOf("A", "B", "C", "D", "E")))
+        assertEquals("b", engine.previewChord(setOf("A", "C")))
+        assertEquals("清空", engine.previewChord(setOf("E")))
+        // 预览不改状态：缓冲仍为空、阶段不变
+        assertEquals("", engine.currentSyllable())
+        assertEquals("拼字母", engine.stageLabel)
+    }
+
+    @Test
+    fun preview_toneKey_withEmptyBuffer_isInvalid() {
+        engine.reset()
+        assertEquals("?", engine.previewChord(setOf("A")))
+    }
+
+    @Test
+    fun preview_toneKey_afterLetters_matchesDecode() {
+        engine.reset()
+        engine.processChord(setOf("A", "B")) // a
+        assertEquals("1", engine.previewChord(setOf("A")))
+        assertEquals("a", engine.currentSyllable()) // 未提交声调
+        assertEquals("选声调", engine.stageLabel)
+    }
 }

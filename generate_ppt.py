@@ -161,7 +161,7 @@ add_rect(slide, Inches(0), Inches(2.95), Inches(13.333), Inches(0.04), CYAN)
 add_textbox(slide, Inches(1.5), Inches(0.6), Inches(10), Inches(0.7),
             "🗣️  让不能说话的人「说」出来", font_size=22, color=MUTED, alignment=PP_ALIGN.CENTER)
 add_textbox(slide, Inches(1.5), Inches(1.4), Inches(10), Inches(1.2),
-            "五键和弦拼音输入法", font_size=48, color=WHITE, bold=True, alignment=PP_ALIGN.CENTER)
+            "五键发声", font_size=48, color=WHITE, bold=True, alignment=PP_ALIGN.CENTER)
 add_textbox(slide, Inches(1.5), Inches(3.2), Inches(10), Inches(0.7),
             "InputSpeak — 只需 5 个按键，就能打出所有汉字，让手机替你说出来", font_size=18, color=LIGHT, alignment=PP_ALIGN.CENTER)
 
@@ -923,7 +923,7 @@ add_rect(slide, Inches(0), Inches(2.8), Inches(13.333), Inches(0.08), ORANGE)
 add_textbox(slide, Inches(1.5), Inches(1.2), Inches(10), Inches(1.0),
             "感谢观看", font_size=48, color=WHITE, bold=True, alignment=PP_ALIGN.CENTER)
 add_textbox(slide, Inches(1.5), Inches(3.2), Inches(10), Inches(0.8),
-            "InputSpeak — 五键和弦拼音输入法\n让不能说话的人，也能被世界听见", font_size=20, color=LIGHT, alignment=PP_ALIGN.CENTER)
+            "InputSpeak — 五键发声\n让不能说话的人，也能被世界听见", font_size=20, color=LIGHT, alignment=PP_ALIGN.CENTER)
 
 add_rect(slide, Inches(4.3), Inches(4.5), Inches(4.7), Inches(2.3), BG_CARD, radius=0.08)
 info_lines = [

@@ -142,7 +142,8 @@ fun ChordInputScreen() {
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .verticalScroll(rememberScrollState()),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             // ── 菜单栏：标题 + 设置入口 ──
@@ -154,7 +155,7 @@ fun ChordInputScreen() {
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "🎹 五键和弦拼音输入法",
+                    text = "🎹 五键发声",
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold
                 )
@@ -169,7 +170,7 @@ fun ChordInputScreen() {
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(0.3f)
+                    .height(160.dp)
             ) {
                 Column(
                     modifier = Modifier
@@ -294,14 +295,18 @@ fun ChordInputScreen() {
                 }
 
                 // 和弦按下提示 / 解码信息（固定区域，始终占位）
-                if (state.pressedKeys.isNotEmpty()) {
-                    val chordLabel = state.pressedKeys.toList().sorted().joinToString("+")
+                if (state.formingChord.isNotEmpty()) {
+                    val chordLabel = state.formingChord.toList().sorted().joinToString("+")
+                    // 按压时即显示松开后的解码结果，如「和弦: A+B->b」；
+                    // 多指逐个松开时 formingChord/preview 保持不变（与最终提交一致）
+                    val previewSuffix =
+                        if (state.chordPreview.isNotEmpty()) "->${state.chordPreview}" else ""
                     Surface(
                         color = MaterialTheme.colorScheme.secondaryContainer,
                         shape = RoundedCornerShape(8.dp)
                     ) {
                         Text(
-                            text = "和弦: $chordLabel",
+                            text = "和弦: $chordLabel$previewSuffix",
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
@@ -436,32 +441,33 @@ fun ChordInputScreen() {
                 )
 
                 // ── 输入方案 ──
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(bottom = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(bottom = 12.dp)
                 ) {
                     Text(
                         text = "⌨ 输入方案",
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.Medium
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(bottom = 6.dp)
                     )
-                    SingleChoiceSegmentedButtonRow {
+                    SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
                         SegmentedButton(
                             selected = state.schemeId == "v1",
                             onClick = { ChordSession.setScheme("v1") },
-                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2)
+                            shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Text("拼音编码", fontSize = 12.sp)
+                            Text("拼音编码", fontSize = 13.sp, maxLines = 1)
                         }
                         SegmentedButton(
                             selected = state.schemeId == "v2",
                             onClick = { ChordSession.setScheme("v2") },
-                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2)
+                            shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                            modifier = Modifier.weight(1f)
                         ) {
-                            Text("字母直输", fontSize = 12.sp)
+                            Text("字母直输", fontSize = 13.sp, maxLines = 1)
                         }
                     }
                 }

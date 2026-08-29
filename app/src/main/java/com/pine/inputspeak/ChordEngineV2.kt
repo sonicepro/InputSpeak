@@ -1,9 +1,9 @@
 package com.pine.inputspeak
 
 /**
- * 五键和弦拼音输入法 — 方案2（字母直接输入）核心引擎。
+ * 五键发声 — 方案2（字母直接输入）核心引擎。
  *
- * 规则（见《五键和弦拼音输入法2.md》）：
+ * 规则（见《五键发声2.md》）：
  * - 2~5 键和弦 → 拼音字母，26 个字母恰好用尽 C(5,2)+C(5,3)+C(5,4)+C(5,5)=26 种组合；
  * - 单键 A/B/C/D → 声调 1/2/3/4，并结束当前音节；
  * - 单键 E → 清空当前输入。
@@ -90,6 +90,17 @@ class ChordEngineV2 : InputScheme {
         }
         buffer += letter
         return SchemeResult(letter, buffer, false, null, stageLabel, stageId)
+    }
+
+    override fun previewChord(chord: Set<String>): String? {
+        val chordKey = chord.toList().sorted().joinToString("")
+        if (chordKey.isEmpty()) return null
+        if (chordKey == "E") return "清空"
+        if (chordKey.length == 1) {
+            val t = toneMap[chordKey]
+            return if (t == null || buffer.isEmpty()) "?" else t.toString()
+        }
+        return letterMap[chordKey] ?: "?"
     }
 
     override fun reset() {

@@ -44,6 +44,12 @@ interface InputScheme {
     /** 处理一个和弦（按键集合，键名 A–E，与顺序无关） */
     fun processChord(chord: Set<String>): SchemeResult
 
+    /**
+     * 只读预览：该键组合松开后将会解码出什么（如 A+C → b）。
+     * 不修改任何内部状态，供 UI 在按键尚未松开时实时显示；无法预览时返回 null。
+     */
+    fun previewChord(chord: Set<String>): String? = null
+
     /** 重置方案状态，开始新输入 */
     fun reset()
 

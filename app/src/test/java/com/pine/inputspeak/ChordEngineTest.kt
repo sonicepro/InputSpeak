@@ -61,4 +61,30 @@ class ChordEngineTest {
         assertTrue(r.complete)
         assertEquals("zhong1", r.syllable)
     }
+
+    // ── 只读预览：按压时即显示解码结果，且不推进状态机 ──
+
+    @Test
+    fun preview_zhongFlow_matchesDecode_withoutCommitting() {
+        val engine = ChordEngine()
+        // 声母阶段
+        assertEquals("zh", engine.previewChord(setOf("C", "D")))
+        assertEquals("∅(零)", engine.previewChord(setOf("A", "D", "E")))
+        assertEquals("声母", engine.stageLabel) // 预览未推进状态机
+        engine.processChord(setOf("C", "D"))    // zh
+        // 介音阶段
+        assertEquals("u", engine.previewChord(setOf("C")))
+        assertEquals("无介音", engine.previewChord(setOf("A")))
+        engine.processChord(setOf("C"))         // u 介音
+        // 韵基阶段
+        assertEquals("ong", engine.previewChord(setOf("B", "C", "D")))
+        assertEquals("uang", engine.previewChord(setOf("C", "D")))   // u + ang
+        assertEquals("?", engine.previewChord(setOf("A", "B", "E"))) // 非法韵基
+        engine.processChord(setOf("B", "C", "D")) // ong
+        // 声调阶段
+        assertEquals("1", engine.previewChord(setOf("A")))
+        assertEquals("?", engine.previewChord(setOf("A", "B")))      // 双键非声调
+        assertEquals("清空", engine.previewChord(setOf("A", "B", "C", "D", "E")))
+        assertEquals("zhong", engine.currentSyllable()) // 全程未提交
+    }
 }
